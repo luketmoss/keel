@@ -32,6 +32,7 @@
 //   action=addToTrip&key=...&payload={"text":"Paper towels"}   — or food_id, or "late_meals": true (#719)
 //   action=removeTripItem&key=...&payload={"food_id":"fd_1a2b3c4d"}   — an added item with no meals (#719)
 //   action=logFood&access_token=...&payload={"date":"2026-11-01","slot":"Dinner","recipe_id":"rc_1","qty":1}
+//   action=logEstimate&access_token=...&payload={"date":"2026-11-26","slot":"Dinner","name":"Thanksgiving dinner","kcal":1850,"protein_g":95,"carbs_g":190,"fat_g":78}   — a meal by its totals (#953)
 //   action=getFoodLogTotals&key=...&from=2026-11-01&to=2026-11-07
 //   action=getUsuals&key=...&slot=Breakfast   action=getUsual&key=...&id=us_1a2b3c4d   — usuals with `start` nutrition (#877)
 //   action=upsertUsual&key=...&payload={"name":"Oatmeal","slot":"Breakfast","lines":[...]}   action=deleteUsual&key=...&payload={"id":"us_1a2b3c4d"}
@@ -161,6 +162,7 @@ function dispatch(action, params, caller) {
     case 'getFoodLog': return getFoodLog(params);
     case 'getFoodLogTotals': return getFoodLogTotals(params);
     case 'logFood': return write(function (p) { return logFood(p, caller); });
+    case 'logEstimate': return write(function (p) { return logEstimate(p, caller); });
     case 'updateLogEntry': return write(function (p) { return updateLogEntry(p, caller); });
     case 'deleteLogEntry': return write(deleteLogEntry);
     // Groups, usuals logged, meal copy (#878)

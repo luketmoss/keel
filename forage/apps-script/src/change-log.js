@@ -59,6 +59,7 @@ var CHANGE_LOGGED_ACTIONS = {
   addToTrip: ['Foods', 'TripItems', 'Plan'],
   removeTripItem: ['TripItems'],
   logFood: ['FoodLog'],
+  logEstimate: ['FoodLog'],
   updateLogEntry: ['FoodLog'],
   deleteLogEntry: ['FoodLog'],
   logUsual: ['FoodLog', 'UsualLines'],
@@ -128,7 +129,7 @@ function isChangeLogged(caller, action, rawPayload) {
   if (!Object.prototype.hasOwnProperty.call(CHANGE_LOGGED_ACTIONS, action)) return false;
   var dryRun = payloadField(rawPayload, 'dry_run');
   if (action === 'importRecipe' || action === 'planWeek') return dryRun === false || dryRun === 'false';
-  if (action === 'startTrip' || action === 'logFood' || action === 'updateLogEntry' || action === 'logUsual' || action === 'logGroup' || action === 'logMeal') {
+  if (action === 'startTrip' || action === 'logFood' || action === 'logEstimate' || action === 'updateLogEntry' || action === 'logUsual' || action === 'logGroup' || action === 'logMeal') {
     return dryRun !== true && dryRun !== 'true';
   }
   return true;

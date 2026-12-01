@@ -12,6 +12,7 @@ import type {
   Cook,
   Food,
   FoodDetail,
+  EstimateInput,
   FoodLogEntry,
   FoodLogTotals,
   ImportInput,
@@ -102,6 +103,8 @@ export interface ForageApi {
   getFoodLogTotals(from: string, to: string, byMeal?: boolean): Promise<FoodLogTotals>;
   /** logFood with the app's own id; `dryRun` answers the entry as it would be stored, writing nothing. */
   logEntry(entry: LogEntryInput, dryRun?: boolean): Promise<FoodLogEntry>;
+  /** #953: `logEstimate`, a meal by its totals with nothing added to the library; the same `id` again replaces it. */
+  logEstimate(entry: EstimateInput, dryRun?: boolean): Promise<FoodLogEntry>;
   updateLogEntry(id: string, changes: LogEntryChange, dryRun?: boolean): Promise<FoodLogEntry>;
   deleteLogEntry(id: string): Promise<void>;
   // #881: usuals, groups, copy and combos (epic #876). `dryRun` answers what would be written, writing nothing.
@@ -248,6 +251,8 @@ export function createLiveApi(token: string, url = import.meta.env.VITE_FORAGE_A
         byMeal ? { from, to, by_meal: 'true' } : { from, to },
       ),
     logEntry: (entry, dryRun = false) => call<FoodLogEntry>('logFood', dryRun ? { ...entry, dry_run: true } : entry),
+    logEstimate: (entry, dryRun = false) =>
+      call<FoodLogEntry>('logEstimate', dryRun ? { ...entry, dry_run: true } : entry),
     updateLogEntry: (id, changes, dryRun = false) =>
       call<FoodLogEntry>('updateLogEntry', dryRun ? { id, changes, dry_run: true } : { id, changes }),
     deleteLogEntry: async (id) => {

@@ -43,6 +43,7 @@ import {
 import { AddSheet } from './add-sheet';
 import { AmountSheet, type LogTarget, type SavedLog } from './amount-sheet';
 import { EntryRow, type RowEditing } from './entry-row';
+import { EstimateSheet } from './estimate-sheet';
 import { GroupHeading, GroupMenuSheet, PickOne } from './group-view';
 import { NewUsualSheet } from './new-usual-sheet';
 import { SaveRecipeSheet } from './save-recipe-sheet';
@@ -92,6 +93,7 @@ import {
   dayTitle,
   entryName,
   fullDate,
+  isEstimate,
   mealGrams,
   mealMg,
   newLogId,
@@ -424,7 +426,10 @@ function PendingMealView({
 }
 
 type Overlay =
-  | { kind: 'add'; slot: Slot; q?: string }
+  // `status` is the Add sheet's status line when it reopens after an estimate was logged over it (#953).
+  | { kind: 'add'; slot: Slot; q?: string; status?: string }
+  // #953: the Estimate sheet, new (from the Add sheet's foot) or editing `entry` (a tap on an estimate's row).
+  | { kind: 'estimate'; slot: Slot; entry?: FoodLogEntry }
   | { kind: 'addFood'; slot: Slot }
   | { kind: 'barcode'; slot: Slot }
   | { kind: 'starter'; slot: Slot }
@@ -565,6 +570,37 @@ export function EatenScreen({ api }: { api: ForageApi }) {
     showToast(status);
   }
 
+  /**
+   * An estimate was written (#953). A new one over an empty tray closes both sheets and toasts with Undo; over a tray
+   * with items it goes back to the Add sheet with the status line, so the tray's one write is untouched. An edit or a
+   * delete is as the amount sheet's.
+   */
+  function estimateSaved(status: string, saved: SavedLog) {
+    if ('removed' in saved || overlay?.kind !== 'estimate' || overlay.entry) return done(status, saved);
+    const e = saved.entry;
+    const slot = overlay.slot;
+    upsertEntry(e);
+    void refreshDay(api);
+    if (pass && liveItems(pass.items).length) {
+      setOverlay({ kind: 'add', slot, status });
+      return;
+    }
+    endPass();
+    showToast(`Logged ${e.name} to ${e.slot.toLowerCase()}`, { label: 'Undo', run: () => void undoEstimate(e) });
+  }
+
+  /** Undo deletes exactly the estimate that was logged. */
+  async function undoEstimate(e: FoodLogEntry) {
+    try {
+      await api.deleteLogEntry(e.id);
+      removeEntry(e.id);
+      void refreshDay(api);
+      showToast(`Removed ${e.name} from ${e.slot.toLowerCase()}`);
+    } catch {
+      showToast("Couldn't undo. The estimate is still there.");
+    }
+  }
+
   function startPass(slot: Slot) {
     afterEditor(api, () => beginPass(slot));
   }
@@ -630,6 +666,10 @@ export function EatenScreen({ api }: { api: ForageApi }) {
   }
 
   function openSheet(e: FoodLogEntry) {
+    if (isEstimate(e)) {
+      setOverlay({ kind: 'estimate', slot: e.slot, entry: e });
+      return;
+    }
     const target: LogTarget | null = e.food_id
       ? { kind: 'food', food: foods.find((f) => f.id === e.food_id) ?? removedFood(e.food_id) }
       : {
@@ -657,6 +697,7 @@ export function EatenScreen({ api }: { api: ForageApi }) {
 
   /** Why an entry can't go in a recipe, or null when it can: recipes are not lines, and a removed food has none. */
   function blockedReason(e: FoodLogEntry): string | null {
+    if (isEstimate(e)) return "An estimate can't go in a usual or a recipe";
     if (!e.food_id) return "Recipes can't go in a usual or a recipe";
     return foods.some((f) => f.id === e.food_id) ? null : 'This food was deleted';
   }
@@ -1346,9 +1387,22 @@ export function EatenScreen({ api }: { api: ForageApi }) {
           usuals={usuals}
           onAddNutrition={(target) => addNutrition(target, overlay.slot)}
           onAddFood={() => setOverlay({ kind: 'addFood', slot: overlay.slot })}
+          onEstimate={() => setOverlay({ kind: 'estimate', slot: overlay.slot })}
+          initialStatus={overlay.status}
           onSave={savePass}
           onDiscard={endPass}
           onClose={endPass}
+        />
+      )}
+      {overlay?.kind === 'estimate' && (
+        <EstimateSheet
+          api={api}
+          slot={overlay.slot}
+          date={overlay.entry?.date ?? date}
+          today={today}
+          entry={overlay.entry}
+          onSaved={estimateSaved}
+          onClose={() => setOverlay(overlay.entry || !pass ? null : { kind: 'add', slot: overlay.slot })}
         />
       )}
       {overlay?.kind === 'addFood' && (

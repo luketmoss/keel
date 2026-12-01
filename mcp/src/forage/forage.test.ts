@@ -33,6 +33,7 @@ const FORAGE_WRITE = [
   'forage_hide_combo',
   'forage_import_recipe',
   'forage_log_cook',
+  'forage_log_estimate',
   'forage_log_food',
   'forage_log_group',
   'forage_log_meal',

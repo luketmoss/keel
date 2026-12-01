@@ -96,11 +96,16 @@ export const qtyText = (n: number) => String(Math.round(n * 1000) / 1000);
 /** `2 servings`, `1 serving`. */
 export const servings = (n: number) => `${qtyText(n)} ${n === 1 ? 'serving' : 'servings'}`;
 
+/** #953: an estimate is an entry with a name and neither a food nor a recipe. */
+export const isEstimate = (e: Pick<FoodLogEntry, 'food_id' | 'recipe_id' | 'name'>): boolean =>
+  !!e.name && !e.food_id && !e.recipe_id;
+
 /**
  * An entry's line two, the amount as it was logged: `1 bar · 40 g`, `150 g`, `2 servings`. An entry with no
  * nutrition says so in place of the grams, and a partial recipe adds `partial`.
  */
 export function amountLine(e: FoodLogEntry): string {
+  if (isEstimate(e)) return 'Estimate';
   const unknown = e.kcal === null;
   if (e.recipe_id) {
     return [servings(e.qty), unknown ? 'No nutrition' : e.partial ? 'partial' : ''].filter(Boolean).join(' · ');
@@ -113,6 +118,7 @@ export function amountLine(e: FoodLogEntry): string {
 
 /** An entry's name: the food (brand then name) or the recipe, from what the library holds. */
 export function entryName(e: FoodLogEntry, foods: Food[], recipes: RecipeSummary[]): string {
+  if (isEstimate(e)) return e.name!;
   if (e.food_id) {
     const f = foods.find((x) => x.id === e.food_id);
     return f ? displayName(f) : 'A removed food';

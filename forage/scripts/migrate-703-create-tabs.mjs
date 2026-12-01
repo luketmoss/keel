@@ -18,6 +18,9 @@
  *     version stays until it is fixed and this is run again. Then run
  *     backfill-755-starter-nutrition.mjs.
  *
+ *   - #953: run it after the release that ships estimates. FoodLog gets `name` and
+ *     `description` appended after `usual_line_id`, and the Sheet goes to version 8.
+ *
  * Usage (PowerShell; the values are prompted for, never typed into the command):
  *   $env:FORAGE_API_URL = Read-Host 'FORAGE_API_URL'
  *   $key = Read-Host 'FORAGE_API_KEY' -AsSecureString

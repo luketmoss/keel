@@ -138,29 +138,42 @@ function validateExtraNutrients(food, hasCore) {
   if (!hasCore) {
     throw new Error(set.join(', ') + ' can be set only on a food with kcal_100g, protein_100g, carbs_100g and fat_100g');
   }
-  var v = function (f) { return food[f]; };
-  var known = function (f) { return v(f) !== null; };
-  if (known('satfat_100g') || known('transfat_100g')) {
-    var fats = (v('satfat_100g') || 0) + (v('transfat_100g') || 0);
-    if (fats > food.fat_100g + 1e-9) {
-      throw new Error('saturated and trans fat add up to more than fat (satfat_100g + transfat_100g > fat_100g)');
+  var problem = extraNutrientProblem(function (f) { return food[f]; }, {
+    satfat: 'satfat_100g', transfat: 'transfat_100g', fat: 'fat_100g', fiber: 'fiber_100g', carbs: 'carbs_100g',
+    sugars: 'sugars_100g', added: 'added_sugars_100g', cholesterol: 'cholesterol_mg_100g', sodium: 'sodium_mg_100g',
+  }, ' per 100 g');
+  if (problem) throw new Error(problem);
+}
+
+/**
+ * The first containment rule the seven break, as a message naming the fields, or '' (#755, #953). `v` reads a
+ * field by name and `n` names each one, so a food (per 100 g) and an estimate's log entry share the rules.
+ */
+function extraNutrientProblem(v, n, per) {
+  var known = function (f) { return v(f) !== null && v(f) !== undefined; };
+  if (known(n.satfat) || known(n.transfat)) {
+    var fats = (v(n.satfat) || 0) + (v(n.transfat) || 0);
+    if (fats > v(n.fat) + 1e-9) {
+      return 'saturated and trans fat add up to more than fat (' + n.satfat + ' + ' + n.transfat + ' > ' + n.fat + ')';
     }
   }
-  if (known('fiber_100g') && v('fiber_100g') > food.carbs_100g) {
-    throw new Error('fiber is more than carbs (fiber_100g > carbs_100g)');
+  if (known(n.fiber) && v(n.fiber) > v(n.carbs)) {
+    return 'fiber is more than carbs (' + n.fiber + ' > ' + n.carbs + ')';
   }
-  if (known('sugars_100g') && v('sugars_100g') > food.carbs_100g) {
-    throw new Error('sugars are more than carbs (sugars_100g > carbs_100g)');
+  if (known(n.sugars) && v(n.sugars) > v(n.carbs)) {
+    return 'sugars are more than carbs (' + n.sugars + ' > ' + n.carbs + ')';
   }
-  if (known('added_sugars_100g') && known('sugars_100g') && v('added_sugars_100g') > v('sugars_100g')) {
-    throw new Error('added sugars are more than sugars (added_sugars_100g > sugars_100g)');
+  if (known(n.added) && known(n.sugars) && v(n.added) > v(n.sugars)) {
+    return 'added sugars are more than sugars (' + n.added + ' > ' + n.sugars + ')';
   }
-  if (known('added_sugars_100g') && v('added_sugars_100g') > food.carbs_100g) {
-    throw new Error('added sugars are more than carbs (added_sugars_100g > carbs_100g)');
+  if (known(n.added) && v(n.added) > v(n.carbs)) {
+    return 'added sugars are more than carbs (' + n.added + ' > ' + n.carbs + ')';
   }
-  ['cholesterol_mg_100g', 'sodium_mg_100g'].forEach(function (f) {
-    if (known(f) && v(f) > MAX_MG_100G) throw new Error(f + ' must be at most ' + MAX_MG_100G + ' mg per 100 g');
+  var over = '';
+  [n.cholesterol, n.sodium].forEach(function (f) {
+    if (!over && known(f) && v(f) > MAX_MG_100G) over = f + ' must be at most ' + MAX_MG_100G + ' mg' + per;
   });
+  return over;
 }
 
 /** Refuse a second food with the same display name, naming the one that has it. */

@@ -4,7 +4,7 @@ import type { ForageApi } from '../api/client';
 import type { Food, FoodLogEntry } from '../api/types';
 import { gramsPer, fractionQty, stepQty, switchUnit, unitOptions, maxQty, minQty } from './amount-edit';
 import { afterEditor, closeEditor, editing, openEditor, setDraft } from './eaten-store';
-import { amountLine, servings, wholeKcal } from './format';
+import { amountLine, isEstimate, servings, wholeKcal } from './format';
 import { ServingPanel } from './serving-panel';
 import { vagueServing } from './serving-edit';
 
@@ -59,8 +59,32 @@ export function EntryRow({
       {wholeKcal(shown.kcal!)} <span class="hint-inline">kcal</span>
     </span>
   );
-  const label = `${name}, ${line}, ${unknown ? 'no nutrition' : `${wholeKcal(shown.kcal!)} kcal`}`;
   const cls = 'log-row';
+
+  // #953: an estimate's line two is the word Estimate, as text: there is no amount to edit inline. Tapping the row edits it.
+  if (isEstimate(entry)) {
+    return (
+      <li data-testid="entry-row">
+        <button
+          type="button"
+          class={cls}
+          onClick={onOpen}
+          aria-label={`${name}, estimate, ${wholeKcal(entry.kcal ?? 0)} kcal. Edit`}
+          data-testid="entry-open"
+        >
+          <span class="recipe-text">
+            <span class="recipe-name">{name}</span>
+            <span class="recipe-meta" data-testid="estimate-tag">
+              Estimate
+            </span>
+          </span>
+          {kcal}
+        </button>
+      </li>
+    );
+  }
+
+  const label = `${name}, ${line}, ${unknown ? 'no nutrition' : `${wholeKcal(shown.kcal!)} kcal`}`;
 
   if (!amount) {
     return (

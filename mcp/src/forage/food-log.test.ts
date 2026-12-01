@@ -318,7 +318,7 @@ describe('forage_update_log', () => {
     const sent = api({ getFoodLog: ok([]) })
     expect(textOf(await call('forage_update_log', { id: 'lg_gone', qty: 2 }))).toBe('Nothing changed. No log entry lg_gone.')
     expect(textOf(await call('forage_update_log', { id: 'lg_gone' }))).toBe(
-      'Send at least one of qty, unit and slot. Nothing changed.',
+      'Send at least one of qty, unit, slot, and for an estimate name, description or its numbers. Nothing changed.',
     )
     expect(sent.map((s) => s.action)).toEqual(['getFoodLog'])
   })
@@ -339,5 +339,106 @@ describe('forage_delete_log', () => {
     const sent = api({ getFoodLog: ok([]) })
     expect(textOf(await call('forage_delete_log', { id: 'lg_gone' }))).toBe('Nothing changed. No log entry lg_gone.')
     expect(sent.map((s) => s.action)).toEqual(['getFoodLog'])
+  })
+})
+
+// #953: an estimate, a meal logged by its totals. Wording: forage/docs/design/953-meal-estimate.md.
+const ESTIMATE_DESCRIPTION = 'Turkey breast, stuffing, cranberry sauce, sweet potatoes, mashed potatoes, a roll, pumpkin pie'
+const ESTIMATE = entry({
+  id: 'lg_1a2b3c4d',
+  slot: 'Dinner',
+  date: '2026-11-26',
+  name: 'Thanksgiving dinner',
+  description: 'Turkey breast, stuffing, cranberry sauce, sweet potatoes, mashed potatoes, a roll, pumpkin pie',
+  unit: 'estimate',
+  kcal: 1850,
+  protein_g: 95,
+  carbs_g: 190,
+  fat_g: 78,
+})
+
+describe('forage_log_estimate', () => {
+  const args = {
+    name: 'Thanksgiving dinner',
+    description: ESTIMATE_DESCRIPTION,
+    kcal: 1850,
+    protein_g: 95,
+    carbs_g: 190,
+    fat_g: 78,
+    slot: 'Dinner',
+    date: '2026-11-26',
+  }
+
+  it('is a write tool, not on the read connector', () => {
+    expect(FORAGE_READ_TOOLS.has('forage_log_estimate')).toBe(false)
+  })
+
+  it('previews by default through a dry run, writing nothing', async () => {
+    const sent = api({ logEstimate: (r) => ({ success: true, data: { ...ESTIMATE, ...r.payload } }) })
+    const r = await call('forage_log_estimate', args)
+    expect(sent.map((s) => [s.action, s.payload.dry_run])).toEqual([['logEstimate', true]])
+    expect(sent[0].payload).toMatchObject({ name: 'Thanksgiving dinner', kcal: 1850, slot: 'Dinner', date: '2026-11-26' })
+    expect(textOf(r).split('\n')).toEqual([
+      'Preview — nothing logged.',
+      'Dinner · Thu 2026-11-26',
+      'Thanksgiving dinner (estimate) · 1,850 kcal · Protein 95 g · Carbs 190 g · Fat 78 g',
+      ESTIMATE_DESCRIPTION,
+      '',
+      'Call again with dry_run: false to log it.',
+    ])
+    expect(textOf(r)).not.toContain(REMINDER)
+    expect(budget.stored.forage).toBeUndefined()
+  })
+
+  it('adds a note, never a refusal, when the macros are more than 15% from the calories', async () => {
+    api({ logEstimate: (r) => ({ success: true, data: { ...ESTIMATE, ...r.payload } }) })
+    const r = await call('forage_log_estimate', { ...args, kcal: 1420 + 600, protein_g: 50, carbs_g: 100, fat_g: 80 })
+    expect(textOf(r)).toContain('Note: the macros add up to about 1,320 kcal, not 2,020.\n\nCall again')
+    expect(r.isError).toBeUndefined()
+  })
+
+  it('dry_run false logs it, with the id, the undo line and the reminder', async () => {
+    const sent = api({ logEstimate: (r) => ({ success: true, data: { ...ESTIMATE, ...r.payload } }) })
+    const r = await call('forage_log_estimate', { ...args, dry_run: false })
+    expect(sent[0].payload.dry_run).toBeUndefined()
+    expect(textOf(r)).toContain('Logged Thanksgiving dinner (estimate) to Dinner on Thu 2026-11-26: 1,850 kcal (id lg_1a2b3c4d).\nUndo with forage_undo, call ')
+    expect(textOf(r)).toContain(REMINDER)
+  })
+
+  it('a refusal says nothing was logged, with the API text and no reminder', async () => {
+    api({ logEstimate: () => ({ success: false, error: 'name is required' }) })
+    const r = await call('forage_log_estimate', { ...args, name: ' ', dry_run: false })
+    expect(textOf(r)).toBe('Nothing logged. name is required')
+    expect(r.isError).toBe(true)
+  })
+})
+
+describe('an estimate in the other food log tools', () => {
+  it('forage_food_log shows its line and a description cut at 200 characters', async () => {
+    const long = entry({ ...ESTIMATE, id: 'lg_long', description: 'x'.repeat(250) })
+    api({
+      getFoodLog: ok([ESTIMATE, long]),
+      getFoodLogTotals: ok({ days: [{ date: '2026-11-26', entries: 2, unknown_entries: 0, kcal: 3700, protein_g: 190, carbs_g: 380, fat_g: 156, partial: false }] }),
+    })
+    const lines = textOf(await call('forage_food_log', { date: '2026-11-26' })).split('\n')
+    const at = lines.indexOf('  lg_1a2b3c4d  Thanksgiving dinner · estimate · 1,850 kcal')
+    expect(at).toBeGreaterThan(-1)
+    expect(lines[at + 1]).toBe(`      ${ESTIMATE_DESCRIPTION}`)
+    expect(lines).toContain(`      ${'x'.repeat(199)}…`)
+  })
+
+  it('forage_update_log sends the fields of an estimate and shows before and after', async () => {
+    const sent = api({
+      getFoodLog: ok([ESTIMATE]),
+      updateLogEntry: (r) => ({ success: true, data: { ...ESTIMATE, ...r.payload.changes } }),
+    })
+    const r = await call('forage_update_log', { id: 'lg_1a2b3c4d', carbs_g: 175, name: 'Dinner at Moms' })
+    expect(sent.find((s) => s.action === 'updateLogEntry')!.payload).toEqual({
+      id: 'lg_1a2b3c4d',
+      changes: { name: 'Dinner at Moms', carbs_g: 175 },
+      dry_run: true,
+    })
+    expect(textOf(r)).toContain('Before: Dinner · Thu 2026-11-26 · Thanksgiving dinner · estimate · 1,850 kcal')
+    expect(textOf(r)).toContain('After:  Dinner · Thu 2026-11-26 · Dinner at Moms · estimate · 1,850 kcal')
   })
 })

@@ -788,11 +788,19 @@ async function logNames(cfg: ForageConfig): Promise<LogNames> {
   }
 }
 
+/** An entry with a name and no food or recipe (#953): a meal logged by its totals. */
+const isEstimate = (e: any) => !!e.name && !e.food_id && !e.recipe_id
+
 const entryName = (e: any, names: LogNames) =>
-  e.food_id ? names.foods.get(e.food_id) || e.food_id : names.recipes.get(e.recipe_id) || e.recipe_id
+  isEstimate(e)
+    ? e.name
+    : e.food_id
+      ? names.foods.get(e.food_id) || e.food_id
+      : names.recipes.get(e.recipe_id) || e.recipe_id
 
 /** `1 cup (245 g)`, `150 g`, `2 servings`. */
 function amountText(e: any): string {
+  if (isEstimate(e)) return 'estimate'
   if (e.recipe_id) return `${e.qty} ${e.qty === 1 ? 'serving' : 'servings'}`
   if (e.unit === 'g') return `${e.qty} g`
   return typeof e.grams === 'number' ? `${e.qty} ${e.unit} (${grams1(e.grams)} g)` : `${e.qty} ${e.unit}`
@@ -836,6 +844,12 @@ function groupNote(e: any): string {
   return `  [group ${e.group_name ? `${e.group_name} ` : ''}${e.group_id}${usual}]`
 }
 
+/** `text` cut to `max` characters, ending in `…` when it was cut. */
+const shortened = (text: string, max: number) => {
+  const one = String(text).replace(/\s+/g, ' ').trim()
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one
+}
+
 /** One logged day: the day line, then each meal with its entries or `(nothing)`. */
 function logDayText(date: string, day: any, entries: any[], names: LogNames, today: string): string[] {
   const out = [dayLine(date, day, entries, today)]
@@ -847,7 +861,9 @@ function logDayText(date: string, day: any, entries: any[], names: LogNames, tod
     const mine = entries.filter((e) => e.slot === slot)
     const lines = mine.flatMap((e) => {
       const extras = extrasText(e)
-      return [`  ${e.id}  ${entryText(e, names)}${groupNote(e)}`, ...(extras ? [`      ${extras}`] : [])]
+      // #953: an estimate's description follows its line, cut at 200 characters.
+      const description = isEstimate(e) && e.description ? [`      ${shortened(e.description, 200)}`] : []
+      return [`  ${e.id}  ${entryText(e, names)}${groupNote(e)}`, ...description, ...(extras ? [`      ${extras}`] : [])]
     })
     out.push(slot, ...(lines.length ? lines : ['  (nothing)']))
   }
@@ -865,6 +881,61 @@ const noEntry = (id: string) => `Nothing changed. No log entry ${id}.`
 
 /** `Dinner · Thu 2026-11-05 · Greek yogurt · 1 cup (245 g) · 150 kcal`. */
 const placedEntry = (e: any, names: LogNames) => `${e.slot} · ${dayText(e.date)} · ${entryText(e, names)}`
+
+/** An estimate's numbers (#953): the four, then #755's seven, under the names the API stores them by. */
+const ESTIMATE_NUMBER_KEYS = [
+  'kcal',
+  'protein_g',
+  'carbs_g',
+  'fat_g',
+  'satfat_g',
+  'transfat_g',
+  'cholesterol_mg',
+  'sodium_mg',
+  'fiber_g',
+  'sugars_g',
+  'added_sugars_g',
+]
+
+const ESTIMATE_NUMBERS = {
+  kcal: z.number().min(0).describe("The whole meal's calories"),
+  protein_g: z.number().min(0).describe('Protein, g'),
+  carbs_g: z.number().min(0).describe('Carbs, g'),
+  fat_g: z.number().min(0).describe('Fat, g'),
+  satfat_g: z.number().min(0).optional().describe('Saturated fat, g. Leave out what is not known'),
+  transfat_g: z.number().min(0).optional().describe('Trans fat, g'),
+  cholesterol_mg: z.number().min(0).optional().describe('Cholesterol, mg'),
+  sodium_mg: z.number().min(0).optional().describe('Sodium, mg'),
+  fiber_g: z.number().min(0).optional().describe('Fiber, g'),
+  sugars_g: z.number().min(0).optional().describe('Sugars, g'),
+  added_sugars_g: z.number().min(0).optional().describe('Added sugars, g'),
+}
+
+/** The same fields for an edit, where each is optional. */
+const ESTIMATE_NUMBER_UPDATES = {
+  kcal: ESTIMATE_NUMBERS.kcal.optional(),
+  protein_g: ESTIMATE_NUMBERS.protein_g.optional(),
+  carbs_g: ESTIMATE_NUMBERS.carbs_g.optional(),
+  fat_g: ESTIMATE_NUMBERS.fat_g.optional(),
+  satfat_g: ESTIMATE_NUMBERS.satfat_g,
+  transfat_g: ESTIMATE_NUMBERS.transfat_g,
+  cholesterol_mg: ESTIMATE_NUMBERS.cholesterol_mg,
+  sodium_mg: ESTIMATE_NUMBERS.sodium_mg,
+  fiber_g: ESTIMATE_NUMBERS.fiber_g,
+  sugars_g: ESTIMATE_NUMBERS.sugars_g,
+  added_sugars_g: ESTIMATE_NUMBERS.added_sugars_g,
+}
+
+/**
+ * #953: when 4 x protein + 4 x carbs + 9 x fat is more than 15% away from the calories, a note, never a refusal
+ * (alcohol and fiber can account for a gap). '' when they agree or a number is missing.
+ */
+function macroCheck(e: any): string {
+  if (![e.kcal, e.protein_g, e.carbs_g, e.fat_g].every((v) => typeof v === 'number')) return ''
+  const sum = Math.round(4 * e.protein_g + 4 * e.carbs_g + 9 * e.fat_g)
+  if (Math.abs(sum - e.kcal) <= 0.15 * e.kcal) return ''
+  return `Note: the macros add up to about ${kcalNum(sum)} kcal, not ${kcalNum(e.kcal)}.`
+}
 
 const AMOUNT_INPUT = {
   qty: z.number().positive().max(99999).describe('The amount: servings of the unit, or grams when unit is g'),
@@ -2343,11 +2414,73 @@ export function registerForageTools(server: McpServer, cfg: ForageConfig, mode: 
   )
 
   server.registerTool(
+    'forage_log_estimate',
+    {
+      description:
+        "Log one meal whose ingredients aren't known (eating out, someone else's house) to Forage's food log, as a " +
+        "name plus the whole meal's calories and macros, without adding anything to the food library. Work the " +
+        'numbers out with the user first, and show the user the preview before logging. Log only what the user said ' +
+        'they ate. The slot and the date (default today, America/Denver) say where it goes. A dry run by default: ' +
+        'it shows the entry as Forage would store it and logs nothing. Call again with dry_run: false to log it. ' +
+        'Each call logs a new entry: if an answer was lost, check forage_food_log before retrying. On the write ' +
+        'connector; undo with forage_undo.',
+      inputSchema: {
+        name: z.string().describe('What the meal was called, 120 characters at most ("Thanksgiving dinner")'),
+        description: z.string().optional().describe('What was in it, 2,000 characters at most. Shown to the user, not counted'),
+        ...ESTIMATE_NUMBERS,
+        slot: z.enum(SLOTS).describe(SLOT_DESCRIPTION),
+        date: z.string().optional().describe("YYYY-MM-DD, 'today' or '-1d'. Default today"),
+        dry_run: z.boolean().optional().describe('Default true: preview only. false logs it'),
+      },
+      annotations: WRITE,
+    },
+    guarded(async (args: any): Promise<ToolResult> => {
+      const date = args.date === undefined ? homeToday() : planDate(args.date)
+      if (!date) return failed(`Nothing logged. Could not read "${args.date}" as a date — ${DATE_HINT}.`)
+      const entry = { ...sent(args, ['name', 'description', 'slot', ...ESTIMATE_NUMBER_KEYS]), date }
+
+      if (args.dry_run !== false) {
+        const preview = await apiDry(cfg, 'logEstimate', { ...entry, dry_run: true })
+        if (!preview.success) return failed(`Nothing logged. ${preview.error}`)
+        const e = preview.data
+        const macros = macrosText(e)
+        const out = [
+          'Preview — nothing logged.',
+          `${e.slot} · ${dayText(e.date)}`,
+          `${e.name} (estimate) · ${entryKcal(e)}${macros ? ` · ${macros}` : ''}`,
+        ]
+        const extras = extrasText(e)
+        if (extras) out.push(extras)
+        if (e.description) out.push(e.description)
+        const note = macroCheck(e)
+        if (note) out.push(note)
+        out.push('', 'Call again with dry_run: false to log it.')
+        return text(out.join('\n'))
+      }
+
+      let saved: ApiResult
+      try {
+        saved = await apiWrite(cfg, 'logEstimate', entry)
+      } catch (err) {
+        inTransit(err, 'log entry')
+      }
+      if (!saved.success) return failed(`Nothing logged. ${saved.error}`)
+      const e = saved.data
+      return text(
+        `Logged ${e.name} (estimate) to ${e.slot} on ${dayText(e.date)}: ${entryKcal(e)} (id ${e.id}).\n` +
+          `Undo with forage_undo, call ${currentCallId()}`,
+      )
+    }),
+  )
+
+  server.registerTool(
     'forage_update_log',
     {
       description:
         "Change a food log entry's amount, unit or meal: send its id and any of qty, unit and slot. Changing the " +
         'amount or unit recalculates its calories from the food as it is now; changing only the meal keeps them. ' +
+        'An estimate (see forage_log_estimate) has no amount: change its name, description or numbers instead, and ' +
+        'those work on an estimate only. ' +
         'A dry run by default: it shows the entry before and after, and changes nothing. Call again with ' +
         'dry_run: false to save it. On the write connector; undo with forage_undo.',
       inputSchema: {
@@ -2355,13 +2488,18 @@ export function registerForageTools(server: McpServer, cfg: ForageConfig, mode: 
         qty: AMOUNT_INPUT.qty.optional(),
         unit: AMOUNT_INPUT.unit.optional(),
         slot: z.enum(SLOTS).optional().describe(SLOT_DESCRIPTION),
+        name: z.string().optional().describe("An estimate's name"),
+        description: z.string().optional().describe('An estimate\'s description; "" clears it'),
+        ...ESTIMATE_NUMBER_UPDATES,
         dry_run: z.boolean().optional().describe('Default true: preview only. false saves it'),
       },
       annotations: WRITE,
     },
     guarded(async (args: any): Promise<ToolResult> => {
-      const changes = sent(args, ['qty', 'unit', 'slot'])
-      if (!Object.keys(changes).length) return failed('Send at least one of qty, unit and slot. Nothing changed.')
+      const changes = sent(args, ['qty', 'unit', 'slot', 'name', 'description', ...ESTIMATE_NUMBER_KEYS])
+      if (!Object.keys(changes).length) {
+        return failed('Send at least one of qty, unit, slot, and for an estimate name, description or its numbers. Nothing changed.')
+      }
       const found = await findLogEntry(cfg, args.id)
       if (found.error) return failed(`Nothing changed. ${found.error}`)
       const was = found.entry

@@ -403,11 +403,37 @@ export interface FoodLogEntry extends Extras {
   /** #878: set when the entry came from a usual, and the usual's line it filled. */
   usual_id?: string;
   usual_line_id?: string;
+  /** #953: an estimate (a meal logged by its totals) has a `name` and no `food_id` or `recipe_id`; both are '' on any other entry. */
+  name?: string;
+  description?: string;
+}
+
+/**
+ * What the app sends `logEstimate` (#953): a meal by its totals. The four macros are required; each of the seven
+ * is a number or left out. `id` is the sheet's own, so a retry leaves one entry.
+ */
+export interface EstimateInput extends Extras {
+  id?: string;
+  date: string;
+  slot: Slot;
+  name: string;
+  description?: string;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
 }
 
 /** What `updateLogEntry` changes. Only an amount, unit or food change re-snapshots; a slot change keeps the numbers. */
-export interface LogEntryChange {
+export interface LogEntryChange extends Extras {
   slot?: Slot;
+  /** #953: for an estimate only, in place of an amount. A seven sent as null is cleared. */
+  name?: string;
+  description?: string;
+  kcal?: number;
+  protein_g?: number;
+  carbs_g?: number;
+  fat_g?: number;
   qty?: number;
   unit?: string;
   /** #878: a swap. The entry keeps its group and its usual line; the snapshot is worked out again. */

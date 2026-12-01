@@ -63,6 +63,10 @@ interface Props {
   onAddNutrition: (target: LogTarget) => void;
   /** Not here? Add a food: #707's Add a food sheet. */
   onAddFood: () => void;
+  /** #953: Estimate a meal, a meal logged by its totals; the tray is left alone. */
+  onEstimate: () => void;
+  /** #953: the status line the sheet opens with, after an estimate was logged over it. */
+  initialStatus?: string;
   /** The footer button, and the close prompt's Add: one `logMeal`, and the sheet is gone. */
   onSave: () => void;
   /** The close prompt's Discard: the sheet closes and the tray is dropped. */
@@ -78,7 +82,8 @@ export function recentRows(log: FoodLogEntry[], foods: Food[], recipes: RecipeSu
   const newest = [...log].sort((a, b) => b.logged_at.localeCompare(a.logged_at));
   for (const e of newest) {
     const key = e.food_id || e.recipe_id;
-    if (seen.has(key)) continue;
+    // #953: an estimate has neither, and is never offered again.
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     if (e.food_id) {
       const f = foods.find((x) => x.id === e.food_id);
@@ -284,6 +289,8 @@ export function AddSheet({
   usuals = [],
   onAddNutrition,
   onAddFood,
+  onEstimate,
+  initialStatus = '',
   onSave,
   onDiscard,
   onClose,
@@ -292,7 +299,7 @@ export function AddSheet({
   const [open, setOpen] = useState<string | null>(null);
   const [pickOpen, setPickOpen] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [together, setTogether] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const search = useRef<HTMLInputElement>(null);
@@ -564,6 +571,14 @@ export function AddSheet({
           data-testid="not-here"
         >
           Not here? Add a food
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-block add-food-btn"
+          onClick={onEstimate}
+          data-testid="estimate-a-meal"
+        >
+          Estimate a meal
         </button>
       </Sheet>
       {confirming && (

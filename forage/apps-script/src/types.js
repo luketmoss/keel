@@ -14,7 +14,7 @@ var TIMEZONE = 'America/Denver';
 /** A `payload` longer than this is refused, which keeps a cell under Sheets' 50,000 limit. */
 var MAX_PAYLOAD_CHARS = 45000;
 
-var SCHEMA_VERSION = '7';
+var SCHEMA_VERSION = '8';
 
 var FOOD_FIELDS = [
   'id', 'name', 'kind', 'brand', 'category',
@@ -55,6 +55,9 @@ var FOOD_LOG_FIELDS = [
   // #878: entries added together share a group (`group_id`, with its heading `group_name`); `usual_id` and
   // `usual_line_id` say which usual, and which of its lines, an entry came from. All four blank when ungrouped.
   'group_id', 'group_name', 'usual_id', 'usual_line_id',
+  // #953: an estimate (a meal logged by its totals, with no food or recipe) has a `name` and, optionally, a
+  // `description`. Both blank on a food or recipe entry and on every row from before.
+  'name', 'description',
 ];
 
 /** #877: a usual, and its lines. A line is Always (food, qty, unit) or a pick-one (`options_json`). */

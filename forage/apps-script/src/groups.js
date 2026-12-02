@@ -122,6 +122,7 @@ function logGroup(payload, caller) {
   var entries = payload.items.map(function (item, i) {
     var at = 'items[' + (i + 1) + ']';
     if (!item || typeof item !== 'object') throw new Error(at + ' must be an object');
+    if (cell(item.name).trim() && !cell(item.food_id).trim()) throw new Error(at + ' is an estimate: a group holds foods, not estimates');
     if (!cell(item.food_id).trim()) throw new Error(at + '.food_id is required');
     if (cell(item.recipe_id).trim()) throw new Error(at + ' is a food: a group holds foods, not recipes');
     try {
@@ -183,6 +184,9 @@ function logMeal(payload, caller) {
     if (!item || typeof item !== 'object') throw new Error(at + ': must be an object');
     try {
       var id = idFor(item.id, ID_PREFIXES.log);
+      if (cell(item.name).trim() && !cell(item.food_id).trim() && !cell(item.recipe_id).trim()) {
+        throw new Error('is an estimate: log it with logEstimate, not in a meal');
+      }
       if (ids[id]) throw new Error('id "' + id + '" is used by an earlier item');
       ids[id] = true;
       var spec = { id: id, at: at, item: item, group: null };
@@ -316,9 +320,12 @@ function copyMeal(payload, caller) {
         usual_id: e.usual_id, usual_line_id: e.usual_line_id,
       };
     }
-    return writeLogEntry(null, {
+    var fields = {
       date: toDate, slot: toSlot, food_id: e.food_id, recipe_id: e.recipe_id, qty: e.qty, unit: e.unit,
-    }, newId(ID_PREFIXES.log), caller, true, { group: group, from: e });
+    };
+    // #953: an estimate has nothing to recompute from, so its own name, description and numbers are copied.
+    if (isEstimate(e)) ['name', 'description'].concat(ESTIMATE_NUMBER_FIELDS).forEach(function (f) { fields[f] = e[f]; });
+    return writeLogEntry(null, fields, newId(ID_PREFIXES.log), caller, true, { group: group, from: e });
   });
 
   return withScriptLock(function () {
@@ -354,6 +361,7 @@ function setLogGroup(payload) {
   }
   var first = found[ids[0]];
   ids.forEach(function (i) {
+    if (isEstimate(found[i])) throw new Error(i + ' is an estimate "' + found[i].name + '": an estimate is never in a group. Nothing was changed');
     if (found[i].date !== first.date || found[i].slot !== first.slot) {
       throw new Error('Entries must all be on the same date and meal; ' + i + ' is ' + found[i].slot + ' on ' + found[i].date +
         ', not ' + first.slot + ' on ' + first.date);

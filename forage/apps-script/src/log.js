@@ -1,11 +1,13 @@
-// The food log (#703, #712). Each entry is a food or a recipe, never both. Its
+// The food log (#703, #712). Each entry is a food, a recipe or (#953) an estimate: exactly one. Its
 // kcal, protein, carbs, fat and partial are a snapshot the API computes when
 // the entry is written, and recomputes only when that entry's amount, unit or
 // food changes (#712): changing a food or a recipe later does not rewrite past
 // days, and moving an entry to another meal keeps its numbers. Blank means
 // unknown. logFood and updateLogEntry take `dry_run`: the entry as it would be
 // stored, nothing written, which is the app's amount preview. #755's seven
-// nutrients are part of the snapshot, by the same rule.
+// nutrients are part of the snapshot, by the same rule. An estimate (#953) is a
+// meal logged by its totals: a `name`, an optional `description` and numbers
+// typed in, with no food or recipe behind them, so nothing recomputes them.
 
 function getFoodLog(params) {
   var range = dateRange(params);
@@ -110,7 +112,41 @@ function logFood(payload, caller) {
 }
 
 /**
+ * Log an estimate (#953): a meal by its totals, with no food or recipe. Payload
+ * `{ id?, date, slot, name, description?, kcal, protein_g, carbs_g, fat_g,
+ * <the seven>?, dry_run? }`. The same `id` again replaces that entry, so a
+ * retry leaves one. Answers the entry as stored, or as it would be on a dry run.
+ */
+function logEstimate(payload, caller) {
+  if (!payload || typeof payload !== 'object') throw new Error('payload must be an estimate');
+  if (cell(payload.food_id).trim() || cell(payload.recipe_id).trim()) {
+    throw new Error('an estimate has no food_id or recipe_id: log a food or a recipe with logFood');
+  }
+  requireString('name', payload.name);
+  var id = idFor(payload.id, ID_PREFIXES.log);
+  var existing = getRecord('FoodLog', { id: id });
+  if (existing && !isEstimate(existing)) throw new Error('Log entry "' + id + '" is not an estimate');
+  return writeLogEntry(existing, payload, id, caller, isDryRun(payload));
+}
+
+/** An entry with a name and neither a food nor a recipe (#953). */
+function isEstimate(entry) {
+  return !!cell(entry.name).trim() && !cell(entry.food_id).trim() && !cell(entry.recipe_id).trim();
+}
+
+/** The fields an estimate's numbers are typed into: the four, then the seven (#953). */
+var ESTIMATE_NUMBER_FIELDS = [
+  'kcal', 'protein_g', 'carbs_g', 'fat_g',
+  'satfat_g', 'transfat_g', 'cholesterol_mg', 'sodium_mg', 'fiber_g', 'sugars_g', 'added_sugars_g',
+];
+
+var MAX_ESTIMATE_NAME = 120;
+var MAX_ESTIMATE_DESCRIPTION = 2000;
+
+/**
  * Payload `{ id, changes: {date?, slot?, food_id?, recipe_id?, qty?, unit?}, dry_run? }`.
+ * An estimate (#953) takes `name`, `description` and its numbers in `changes`
+ * instead, with `date` and `slot`; a food or recipe entry refuses those.
  * The snapshot is recomputed, from the food or recipe as it is now, only when
  * the amount, the unit or the food or recipe differs from what is stored (#712).
  */
@@ -119,6 +155,23 @@ function updateLogEntry(payload, caller) {
   var existing = getRecord('FoodLog', { id: id });
   if (!existing) throw new Error('Log entry "' + id + '" not found');
   var changes = (payload && payload.changes) || {};
+  var estimateFields = ['name', 'description'].concat(ESTIMATE_NUMBER_FIELDS);
+  var sent = function (f) { return has(changes, f) && changes[f] !== undefined; };
+  if (isEstimate(existing)) {
+    ['food_id', 'recipe_id'].forEach(function (f) {
+      if (sent(f) && cell(changes[f]).trim()) throw new Error('an estimate cannot be given a ' + f + ': it is not a food or a recipe');
+    });
+    ['qty', 'unit'].forEach(function (f) {
+      if (sent(f) && cell(changes[f]) !== cell(existing[f])) throw new Error('an estimate has no ' + f + ' to change');
+    });
+    var kept = {};
+    ['date', 'slot'].concat(estimateFields).forEach(function (f) { kept[f] = sent(f) ? changes[f] : existing[f]; });
+    if (sent('name')) requireString('name', changes.name);
+    return writeLogEntry(existing, kept, id, caller, isDryRun(payload));
+  }
+  estimateFields.forEach(function (f) {
+    if (sent(f)) throw new Error(f + ' can be changed only on an estimate: this entry is a ' + (existing.food_id ? 'food' : 'recipe'));
+  });
   var merged = {};
   ['date', 'slot', 'food_id', 'recipe_id', 'qty', 'unit'].forEach(function (f) {
     merged[f] = has(changes, f) ? changes[f] : existing[f];
@@ -176,13 +229,20 @@ function writeLogEntry(existing, fields, id, caller, dryRun, opts) {
     recipe_id: cell(fields.recipe_id).trim(),
     qty: optionalNumber('qty', fields.qty, { positive: true }),
     unit: cell(fields.unit).trim(),
+    name: cell(fields.name).trim(),
+    description: cell(fields.description).trim(),
   };
-  if (!!entry.food_id === !!entry.recipe_id) throw new Error('a log entry has exactly one of food_id and recipe_id');
+  var kinds = [entry.food_id, entry.recipe_id, entry.name].filter(function (k) { return !!k; }).length;
+  if (kinds !== 1) throw new Error('a log entry has exactly one of food_id, recipe_id and name');
+  if (entry.name && entry.qty === null) entry.qty = 1;
   if (entry.qty === null) throw new Error('qty is required');
+  if (entry.description && !entry.name) throw new Error('description is only for an estimate');
 
   // The food or recipe must still exist even when the stored numbers are kept.
   var snapshot;
-  if (entry.food_id) {
+  if (entry.name) {
+    snapshot = estimateSnapshot(entry, fields);
+  } else if (entry.food_id) {
     var food = getRecord('Foods', { id: entry.food_id });
     if (!food) throw new Error('food_id "' + entry.food_id + '" is not a food');
     if (!entry.unit) throw new Error('unit is required: one of the food\'s servings, or g');
@@ -210,6 +270,36 @@ function writeLogEntry(existing, fields, id, caller, dryRun, opts) {
   entry.updated = now;
   if (dryRun) return entry;
   return upsertRecord('FoodLog', entry);
+}
+
+/**
+ * An estimate's entry fields, checked (#953): the name and description's lengths, the four
+ * macros required and the seven optional, each a number of at least 0, the seven inside what
+ * contains them (the rules `upsertFood` applies), stored as sent to 0.1. Sets `qty` 1 and
+ * `unit` `estimate`; there is no amount, so no grams, and nothing makes it partial.
+ */
+function estimateSnapshot(entry, fields) {
+  if (entry.name.length > MAX_ESTIMATE_NAME) throw new Error('name must be at most ' + MAX_ESTIMATE_NAME + ' characters');
+  if (entry.description.length > MAX_ESTIMATE_DESCRIPTION) {
+    throw new Error('description must be at most ' + MAX_ESTIMATE_DESCRIPTION + ' characters');
+  }
+  entry.qty = 1;
+  entry.unit = 'estimate';
+  var snapshot = { grams: null, partial: false };
+  var raw = {};
+  ESTIMATE_NUMBER_FIELDS.forEach(function (f, i) {
+    var n = optionalNumber(f, fields[f], { min: 0 });
+    if (n === null && i < 4) throw new Error(f + ' is required');
+    raw[f] = n;
+    snapshot[f] = round1(n);
+  });
+  var names = {
+    satfat: 'satfat_g', transfat: 'transfat_g', fat: 'fat_g', fiber: 'fiber_g', carbs: 'carbs_g',
+    sugars: 'sugars_g', added: 'added_sugars_g', cholesterol: 'cholesterol_mg', sodium: 'sodium_mg',
+  };
+  var problem = extraNutrientProblem(function (f) { return raw[f]; }, names, '');
+  if (problem) throw new Error(problem);
+  return snapshot;
 }
 
 /**

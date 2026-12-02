@@ -44,6 +44,7 @@ import {
   DEMO_RECIPES,
   DEMO_STARTERS,
 } from './demo-data';
+import { editedEstimate, estimateEntry } from './demo-estimate';
 import { createDemoTrips } from './demo-trips';
 import { createDemoUsuals, type GroupFields } from './demo-usuals';
 import { DEMO_USUAL_FOODS } from './demo-usuals-data';
@@ -834,8 +835,24 @@ export function createDemoApi(): ForageApi {
       return { from, to, days };
     },
     logEntry: async (entry, dryRun = false) => writeLog(entry, dryRun),
+    // #953: an estimate, a meal by its totals; the same id again replaces it, a dry run stores nothing.
+    logEstimate: async (input, dryRun = false) => {
+      const id = input.id ?? nextId('lg');
+      const existing = log.find((e) => e.id === id);
+      const entry = estimateEntry(id, input, input, existing, new Date().toISOString());
+      if (dryRun) return entry;
+      const i = log.findIndex((e) => e.id === id);
+      if (i === -1) log.push(entry);
+      else log[i] = entry;
+      return clone(entry);
+    },
     updateLogEntry: async (id, changes, dryRun = false) => {
       const was = findLog(id);
+      if (was.name && !was.food_id && !was.recipe_id) {
+        const entry = editedEstimate(was, changes, new Date().toISOString());
+        if (!dryRun) log[log.indexOf(was)] = entry;
+        return clone(entry);
+      }
       const base: LogEntryInput = was.recipe_id
         ? { id, date: was.date, slot: was.slot, recipe_id: was.recipe_id, qty: was.qty, unit: 'serving' }
         : { id, date: was.date, slot: was.slot, food_id: was.food_id, qty: was.qty, unit: was.unit };

@@ -95,7 +95,7 @@ the starter list is `starter.js`, about 75 USDA SR Legacy foods **generated** by
 | **Plan** | `id` | id, date, slot, recipe_id, note, trip_id, created, updated |
 | **Trips** | `id` | id, status, through, created, closed_at |
 | **TripItems** | `trip_id` + `food_id` | trip_id, food_id, lines_json, mine, choice, suggested, buy, bought |
-| **FoodLog** | `id` | id, date, slot, food_id, recipe_id, qty, unit, grams, kcal, protein_g, carbs_g, fat_g, partial, source, logged_at, created, updated, satfat_g, transfat_g, cholesterol_mg, sodium_mg, fiber_g, sugars_g, added_sugars_g, group_id, group_name, usual_id, usual_line_id |
+| **FoodLog** | `id` | id, date, slot, food_id, recipe_id, qty, unit, grams, kcal, protein_g, carbs_g, fat_g, partial, source, logged_at, created, updated, satfat_g, transfat_g, cholesterol_mg, sodium_mg, fiber_g, sugars_g, added_sugars_g, group_id, group_name, usual_id, usual_line_id, name, description |
 | **Cooks** | `id` | id, recipe_id, date, rating, note, plan_id, created |
 | **Config** | `key` | key, value, updated |
 | **MCPChangeLog** | — | logged_at, call_id, action, tab, row_key, before, after |
@@ -164,7 +164,7 @@ What the columns mean:
   buying amount as text; `bought` a boolean.
   Only the trip actions write Trips and TripItems (#718): #703's row-level `createTrip`, `updateTrip`,
   `upsertTripItems` and `deleteTripItem` are gone, since they bypassed the trip rules.
-- **FoodLog.** Exactly one of `food_id` and `recipe_id`. A food's `unit` is a
+- **FoodLog.** Exactly one of `food_id`, `recipe_id` and `name` (#953, below). A food's `unit` is a
   serving name from `servings_json` or `g`; a recipe's is `serving`. `grams` is
   resolved for a food, blank for a recipe. `kcal`/`protein_g`/`carbs_g`/`fat_g`
   and `partial` are a **snapshot** the API computes when the entry is written
@@ -184,6 +184,16 @@ What the columns mean:
   and a day's totals sum each over the lines or entries that have it (null when
   none does) and count the rest in `per_serving_unknown` / `unknown`; none of
   the seven makes anything partial.
+- **Estimates** (#953, `apps-script/src/log.js`; the app's token may call `logEstimate`, Thrive's may not). A third kind of
+  FoodLog entry: a meal logged by its totals, with neither `food_id` nor `recipe_id`, a `name` (trimmed, 1 to 120) and an optional
+  `description` (trimmed, up to 2,000), the last two columns. `qty` is 1, `unit` `estimate`, `grams` blank, `partial` false, and
+  `kcal`, `protein_g`, `carbs_g` and `fat_g` are required (each at least 0) while the seven are optional, all stored as sent to 0.1 and
+  checked by the rules `upsertFood` applies (`extraNutrientProblem` in `foods.js`). Nothing recomputes them: they change only when
+  the entry is edited. `logEstimate` (`id?`, `date`, `slot`, `name`, `description?`, the numbers, `dry_run`) upserts by `id`;
+  `updateLogEntry` takes `name`, `description` and the numbers in `changes` for an estimate only and refuses them, and a
+  `food_id`, `recipe_id`, `qty` or `unit`, the other way round. Totals, `copyMeal` and `deleteLogEntry` treat it as any entry;
+  `logGroup`, `logMeal` and `setLogGroup` refuse it, naming it; `getCombos` ignores it. It is on `CHANGE_LOGGED_ACTIONS`. Design:
+  `docs/design/953-meal-estimate.md`. Food and recipe entries keep both columns blank.
 - **Groups** (#878, `apps-script/src/groups.js`; the app's token may call all four, Thrive's none). FoodLog's last four columns:
   `group_id` (`gr_` + 8 hex, shared by entries added together), `group_name` (the heading), `usual_id` and `usual_line_id` (the
   usual, and which of its lines, an entry came from). All four are blank on an ungrouped entry and on every row from before; there
@@ -210,7 +220,7 @@ What the columns mean:
   and `unhideCombos` (`keys`, or all) edit the JSON array in `Config.hidden_combos`; both are logged for undo (`Config`).
 - **Cooks.** `rating` is 1–5, or blank when not rated. `plan_id` is set when
   the cook was the plan's meal.
-- **Config.** `schema_version` (`2` since #713's MCPChangeLog, `3` since #755's nutrient columns, `4` since #880's `short_name`, `5` since #877's Usuals and UsualLines, `6` since #878's FoodLog group columns, `7` since #942's UsualLines `optional`), and `ingredient_aliases` (#706): a JSON
+- **Config.** `schema_version` (`2` since #713's MCPChangeLog, `3` since #755's nutrient columns, `4` since #880's `short_name`, `5` since #877's Usuals and UsualLines, `6` since #878's FoodLog group columns, `7` since #942's UsualLines `optional`, `8` since #953's FoodLog `name` and `description`), and `ingredient_aliases` (#706): a JSON
   object from a normalised ingredient name to the `food_id` a saved import
   matched it to. Later issues add keys here, not tabs.
 - **Usuals** (#877). A meal eaten on repeat with a part that may vary, in `apps-script/src/usuals.js`

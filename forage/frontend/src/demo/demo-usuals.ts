@@ -21,6 +21,7 @@ import type {
 } from '../api/types';
 import { EXTRA_KEYS, SLOTS } from '../api/types';
 import { addDays } from '../plan/dates';
+import { copiedEstimate } from './demo-estimate';
 import { DEMO_COMBOS, DEMO_USUALS } from './demo-usuals-data';
 
 /** The four FoodLog columns #878 adds. */
@@ -419,20 +420,37 @@ export function createDemoUsuals(ctx: Context): DemoUsuals {
       if (!source.length) throw new ApiError('There is nothing in that meal to copy');
       // Each source group becomes one new group; the numbers are worked out again from the foods as they are now.
       const regroup = new Map<string, string>();
-      const rows = source.map((e) => {
-        let group: GroupFields | undefined;
-        if (e.group_id) {
-          if (!regroup.has(e.group_id)) regroup.set(e.group_id, nextId('gr'));
-          group = {
-            group_id: regroup.get(e.group_id)!,
-            group_name: e.group_name ?? '',
-            usual_id: e.usual_id ?? '',
-            usual_line_id: e.usual_line_id ?? '',
-          };
-        }
-        return { input: asInput(e, nextId('lg'), input.to_date, input.to_slot), group };
+      const stamp = new Date().toISOString();
+      // #953: an estimate has nothing to work out again, so it is copied as it is; the rest go through writeLog below.
+      const estimates = new Map(
+        source
+          .filter((e) => e.name && !e.food_id && !e.recipe_id)
+          .map((e) => [e.id, copiedEstimate(e, nextId('lg'), input.to_date, input.to_slot, stamp)]),
+      );
+      const rows = source
+        .filter((e) => !estimates.has(e.id))
+        .map((e) => {
+          let group: GroupFields | undefined;
+          if (e.group_id) {
+            if (!regroup.has(e.group_id)) regroup.set(e.group_id, nextId('gr'));
+            group = {
+              group_id: regroup.get(e.group_id)!,
+              group_name: e.group_name ?? '',
+              usual_id: e.usual_id ?? '',
+              usual_line_id: e.usual_line_id ?? '',
+            };
+          }
+          return { input: asInput(e, nextId('lg'), input.to_date, input.to_slot), group };
+        });
+      const written = writeAll(rows, false);
+      let k = 0;
+      const made = source.map((e) => {
+        const est = estimates.get(e.id);
+        if (!est) return written[k++];
+        log.push(est);
+        return est;
       });
-      return clone(writeAll(rows, false));
+      return clone(made);
     },
     setLogGroup: async (ids, group) => {
       const entries = entriesOf(ids);

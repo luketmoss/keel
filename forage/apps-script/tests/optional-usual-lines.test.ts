@@ -122,14 +122,14 @@ describe('start nutrition and undo', () => {
 });
 
 describe('ensureSchema', () => {
-  it('on a Sheet at version 6 appends the optional header to UsualLines, keeps its rows, and sets version 7', () => {
+  it('on a Sheet at version 6 appends the optional header to UsualLines, keeps its rows, and sets version 8', () => {
     const { api, usual } = loaded();
     const old = api.ss.getSheetByName('UsualLines')!.rows.map((r) => r.slice(0, 8));
     api.ss.sheets.set('UsualLines', makeSheet('UsualLines', old));
     api.ok('setConfig', { payload: { key: 'schema_version', value: '6' } });
     const data = api.ok('ensureSchema');
     expect(data.extended).toEqual([{ tab: 'UsualLines', added: ['optional'] }]);
-    expect(data.schema_version).toBe('7');
+    expect(data.schema_version).toBe('8');
     expect(api.ss.getSheetByName('UsualLines')!.rows[0][8]).toBe('optional');
     // A row from before reads as every time.
     expect(api.ok('getUsual', { id: usual.id }).lines.map((l: any) => l.optional)).toEqual(['', '', '']);

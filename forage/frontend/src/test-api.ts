@@ -325,6 +325,44 @@ export function fakeApi() {
         }
         return { success: true, data: out };
       }
+      case 'logEstimate': {
+        // #953: a meal by its totals. The same id again replaces the entry; a dry run answers it and stores nothing.
+        const name = String(payload.name ?? '').trim();
+        if (!name) return { success: false, error: 'name is required' };
+        for (const f of ['kcal', 'protein_g', 'carbs_g', 'fat_g'])
+          if (typeof payload[f] !== 'number') return { success: false, error: `${f} is required` };
+        const r1 = (n: number) => Math.round(n * 10) / 10;
+        const id = payload.id ?? `lg_${++seq}`;
+        const had = log.find((e) => e.id === id);
+        const out = {
+          id,
+          date: payload.date,
+          slot: payload.slot,
+          food_id: '',
+          recipe_id: '',
+          qty: 1,
+          unit: 'estimate',
+          grams: null,
+          kcal: r1(payload.kcal),
+          protein_g: r1(payload.protein_g),
+          carbs_g: r1(payload.carbs_g),
+          fat_g: r1(payload.fat_g),
+          ...Object.fromEntries(EXTRA_KEYS.map((k) => [k, typeof payload[k] === 'number' ? r1(payload[k]) : null])),
+          partial: false,
+          source: 'app' as const,
+          logged_at: had?.logged_at ?? new Date(2026, 10, 2, 10, ++seq).toISOString(),
+          created: 'x',
+          updated: 'x',
+          name,
+          description: String(payload.description ?? '').trim(),
+        } as FoodLogEntry;
+        if (!payload.dry_run) {
+          const i = log.findIndex((e) => e.id === id);
+          if (i === -1) log.push(out);
+          else log[i] = out;
+        }
+        return { success: true, data: out };
+      }
       case 'logMeal': {
         // #930: the items in order, each with its own id (one already logged is answered as stored), groups by key.
         const made: FoodLogEntry[] = [];
